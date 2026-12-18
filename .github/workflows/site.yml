@@ -1,0 +1,40 @@
+name: Site
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  site:
+    runs-on: ubuntu-latest
+    environment: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && 'production' || 'check' }}
+    concurrency:
+      group: site-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
+        with:
+          run-install: false
+          node-version: "26.15.1"
+      - run: vp i --frozen-lockfile
+      - run: vp check
+      - run: vp run build
+      - name: Verify client documents
+        run: |
+          for path in clients/*.json; do
+            cmp "$path" "dist/$path"
+            jq -e --arg url "https://cimd.roundtrip.dev/$path" '.client_id == $url' "$path"
+          done
+      - name: Deploy to Cloudflare
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: vp exec cf deploy dist
